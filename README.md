@@ -6,11 +6,9 @@ Inspired by the public description of Chris Messina / Justin Vernon’s *715 –
 
 ## Live
 
-After a public `the-adub-squeeze/creeks` repo exists and GitHub Pages is enabled:
-
 **https://the-adub-squeeze.github.io/creeks/**
 
-Until then, this SPA also lives on the `creeks` branch of [fm1-auto-key](https://github.com/the-adub-squeeze/fm1-auto-key/tree/creeks) (KEYCHAIN `main` is untouched).
+Repo: https://github.com/the-adub-squeeze/creeks
 
 ## Run locally
 
