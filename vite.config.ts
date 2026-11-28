@@ -16,4 +16,15 @@ export default defineConfig({
     host: "0.0.0.0",
     port: 4173,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // Packages that ship from `.dist/` must not produce leading-dot filenames —
+        // GitHub Pages refuses to serve those assets (404).
+        sanitizeFileName(name) {
+          return name.replace(/^\.+/, "");
+        },
+      },
+    },
+  },
 });

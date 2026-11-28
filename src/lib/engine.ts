@@ -1,3 +1,4 @@
+import { SoundTouchNode } from "@soundtouchjs/audio-worklet";
 import { PitchDetector } from "pitchy";
 import {
   SCALES,
@@ -11,17 +12,6 @@ type SoundTouchNodeType = {
   pitchSemitones: AudioParam;
   connect: (dest: AudioNode) => AudioNode;
   disconnect: () => void;
-};
-
-type SoundTouchCtor = {
-  new (opts: {
-    context: BaseAudioContext;
-    outputChannelCount?: number;
-  }): SoundTouchNodeType;
-  register: (
-    context: BaseAudioContext,
-    processorUrl: string | URL,
-  ) => Promise<void>;
 };
 
 export type CreeksSettings = {
@@ -99,7 +89,6 @@ export class CreeksEngine {
   private tunedGain: GainNode | null = null;
   private tonicGain: GainNode | null = null;
   private master: GainNode | null = null;
-  private SoundTouchNode: SoundTouchCtor | null = null;
   private tunedNode: SoundTouchNodeType | null = null;
   private tonicNode: SoundTouchNodeType | null = null;
   private harmNodes: SoundTouchNodeType[] = [];
@@ -126,9 +115,8 @@ export class CreeksEngine {
       this.ctx = ctx;
       if (ctx.state === "suspended") await ctx.resume();
 
-      const mod = await import("@soundtouchjs/audio-worklet");
-      this.SoundTouchNode = mod.SoundTouchNode as unknown as SoundTouchCtor;
-      await this.SoundTouchNode.register(ctx, processorUrl());
+      // Static import — avoids a Vite chunk named `.dist-*.js`, which GitHub Pages 404s.
+      await SoundTouchNode.register(ctx, processorUrl());
 
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -155,11 +143,14 @@ export class CreeksEngine {
       this.input.connect(this.dryGain);
       this.dryGain.connect(this.master);
 
-      const ST = this.SoundTouchNode;
-      if (!ST) throw new Error("SoundTouch failed to load");
-
-      this.tunedNode = new ST({ context: ctx, outputChannelCount: 1 });
-      this.tonicNode = new ST({ context: ctx, outputChannelCount: 1 });
+      this.tunedNode = new SoundTouchNode({
+        context: ctx,
+        outputChannelCount: 1,
+      }) as unknown as SoundTouchNodeType;
+      this.tonicNode = new SoundTouchNode({
+        context: ctx,
+        outputChannelCount: 1,
+      }) as unknown as SoundTouchNodeType;
       this.input.connect(this.tunedNode as unknown as AudioNode);
       this.tunedNode.connect(this.tunedGain);
       this.tunedGain.connect(this.master);
@@ -170,7 +161,10 @@ export class CreeksEngine {
       this.harmNodes = [];
       this.harmGains = [];
       for (let i = 0; i < HARMONY_VOICES; i++) {
-        const node = new ST({ context: ctx, outputChannelCount: 1 });
+        const node = new SoundTouchNode({
+          context: ctx,
+          outputChannelCount: 1,
+        }) as unknown as SoundTouchNodeType;
         const g = ctx.createGain();
         g.gain.value = 0;
         this.input.connect(node as unknown as AudioNode);
