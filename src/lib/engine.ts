@@ -1,11 +1,14 @@
 import { SoundTouchNode } from "@soundtouchjs/audio-worklet";
 import { PitchDetector } from "pitchy";
 import {
+  HARMONY_VOICINGS,
   SCALES,
+  autoHarmonyNotes,
   clamp,
   hzToMidi,
   midiToName,
   snapToScale,
+  type HarmonyVoicing,
 } from "./music";
 
 type SoundTouchNodeType = {
@@ -21,13 +24,17 @@ export type CreeksSettings = {
   retuneSpeed: number;
   dry: number;
   tuned: number;
-  /** Shared level for MIDI harmony voices. */
+  /** Shared level for auto-harmony voices. */
   harmony: number;
   /** Scale root pitch class 0=C .. 11=B. */
   rootPc: number;
   scaleName: keyof typeof SCALES;
   /** Hard-snap a “tonic” path like Messina’s second Auto-Tune (0 = off). */
   tonicAmount: number;
+  /** Build harmonies from sung pitch + scale (no keyboard). */
+  autoHarmony: boolean;
+  /** Which relative stack to use when autoHarmony is on. */
+  voicing: HarmonyVoicing;
 };
 
 export type CreeksStatus = {
@@ -53,10 +60,12 @@ const defaultSettings = (): CreeksSettings => ({
   retuneSpeed: 0.22,
   dry: 0.35,
   tuned: 0.7,
-  harmony: 0.55,
-  rootPc: 0,
-  scaleName: "Minor",
-  tonicAmount: 0.35,
+  harmony: 0.22,
+  rootPc: 1,
+  scaleName: "Major",
+  tonicAmount: 0.4,
+  autoHarmony: true,
+  voicing: "Acapella",
 });
 
 function processorUrl(): string {
@@ -96,7 +105,6 @@ export class CreeksEngine {
   private analyser: AnalyserNode | null = null;
   private detectBuf: Float32Array | null = null;
   private detector: PitchDetector<Float32Array> | null = null;
-  private held = new Set<number>();
   private smoothTuned = 0;
   private smoothTonic = 0;
   private smoothHarm: number[] = [0, 0, 0, 0];
@@ -238,21 +246,8 @@ export class CreeksEngine {
     this.status.pitchHz = null;
     this.status.pitchMidi = null;
     this.status.pitchName = "—";
+    this.status.heldMidi = [];
     this.emit();
-  }
-
-  setHeldMidi(notes: Iterable<number>) {
-    this.held = new Set(
-      [...notes].filter((n) => n >= 0 && n <= 127).map((n) => Math.round(n)),
-    );
-  }
-
-  noteOn(midi: number) {
-    this.held.add(Math.round(midi));
-  }
-
-  noteOff(midi: number) {
-    this.held.delete(Math.round(midi));
   }
 
   updateSettings(partial: Partial<CreeksSettings>) {
@@ -279,8 +274,6 @@ export class CreeksEngine {
       this.ctx.sampleRate,
     );
 
-    const held = [...this.held].sort((a, b) => a - b);
-    this.status.heldMidi = held;
     this.status.clarity = clarity;
 
     const baseMs = (this.ctx.baseLatency || 0) * 1000;
@@ -290,7 +283,6 @@ export class CreeksEngine {
         : 0;
     this.status.baseLatencyMs = baseMs;
     this.status.outputLatencyMs = outMs;
-    // SoundTouch worklets add ~20–50ms; report a conservative stage budget.
     this.status.estimatedRoundTripMs = baseMs + outMs + 35;
 
     const scale = SCALES[this.settings.scaleName] || SCALES.Minor;
@@ -318,9 +310,9 @@ export class CreeksEngine {
     }
     this.status.correctedMidi = corrected;
 
-    // Tonic path: hard snap toward lowest held MIDI, else scale root near pitch
-    let tonicMidi: number | null = held.length ? held[0]! : null;
-    if (tonicMidi == null && pitchMidi != null) {
+    // Tonic path: hard snap toward scale root near pitch (Messina Auto-Tune #2)
+    let tonicMidi: number | null = null;
+    if (pitchMidi != null) {
       const pc = this.settings.rootPc;
       let best = pitchMidi;
       let bestD = Infinity;
@@ -352,7 +344,25 @@ export class CreeksEngine {
       this.tonicNode.pitchSemitones.value = clamp(this.smoothTonic, -12, 12);
     }
 
-    // Harmonies: pitch-shift voice onto each held MIDI note
+    // Auto-harmony: build chord targets from the sung (corrected) note — no keyboard
+    let held: number[] = [];
+    if (
+      this.settings.autoHarmony &&
+      corrected != null &&
+      pitchMidi != null &&
+      clarity >= 0.8
+    ) {
+      const offsets =
+        HARMONY_VOICINGS[this.settings.voicing] || HARMONY_VOICINGS.Acapella;
+      held = autoHarmonyNotes(
+        corrected,
+        this.settings.rootPc,
+        scale,
+        offsets,
+      );
+    }
+    this.status.heldMidi = held;
+
     const voiceLevel = this.settings.harmony;
     for (let i = 0; i < HARMONY_VOICES; i++) {
       const note = held[i];
@@ -368,7 +378,8 @@ export class CreeksEngine {
       const target = clamp(note - pitchMidi, -12, 12);
       this.smoothHarm[i]! += (target - this.smoothHarm[i]!) * speed;
       node.pitchSemitones.value = this.smoothHarm[i]!;
-      gain.gain.value = voiceLevel * (1 - i * 0.12);
+      // Keep stacks ghosted under the lead (a cappella Autotune, not a pad).
+      gain.gain.value = voiceLevel * (0.55 - i * 0.1);
     }
 
     this.emit();

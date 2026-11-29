@@ -1,33 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CreeksEngine, type CreeksStatus } from "./lib/engine";
-import { NOTE_NAMES, SCALES, midiToName } from "./lib/music";
+import {
+  HARMONY_VOICINGS,
+  NOTE_NAMES,
+  SCALES,
+  midiToName,
+  type HarmonyVoicing,
+} from "./lib/music";
 import { cn } from "./lib/cn";
-
-const KEYBOARD_START = 48; // C3
-const KEYBOARD_COUNT = 25; // two octaves + C
-
-type MidiPort = { id: string; name: string };
 
 export default function App() {
   const engineRef = useRef<CreeksEngine | null>(null);
   const [status, setStatus] = useState<CreeksStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dry, setDry] = useState(0.35);
-  const [tuned, setTuned] = useState(0.7);
-  const [harmony, setHarmony] = useState(0.55);
-  const [tonicAmount, setTonicAmount] = useState(0.35);
-  const [retuneAmount, setRetuneAmount] = useState(0.85);
-  const [retuneSpeed, setRetuneSpeed] = useState(0.22);
-  const [rootPc, setRootPc] = useState(0);
+  const [dry, setDry] = useState(0.4);
+  const [tuned, setTuned] = useState(0.85);
+  const [harmony, setHarmony] = useState(0.28);
+  const [tonicAmount, setTonicAmount] = useState(0.4);
+  const [retuneAmount, setRetuneAmount] = useState(0.95);
+  const [retuneSpeed, setRetuneSpeed] = useState(0.38);
+  const [rootPc, setRootPc] = useState(1); // C# — 715 CRΣΣKS
   const [scaleName, setScaleName] =
-    useState<keyof typeof SCALES>("Minor");
-  const [midiPorts, setMidiPorts] = useState<MidiPort[]>([]);
-  const [midiId, setMidiId] = useState("");
-  const [midiMsg, setMidiMsg] = useState(
-    "On-screen keys work everywhere. Web MIDI needs Chrome/Edge.",
-  );
-  const heldLocal = useRef(new Set<number>());
-  const midiAccessRef = useRef<MIDIAccess | null>(null);
+    useState<keyof typeof SCALES>("Major");
+  const [autoHarmony, setAutoHarmony] = useState(true);
+  const [voicing, setVoicing] = useState<HarmonyVoicing>("Acapella");
 
   useEffect(() => {
     const engine = new CreeksEngine();
@@ -49,6 +45,8 @@ export default function App() {
       retuneSpeed,
       rootPc,
       scaleName,
+      autoHarmony,
+      voicing,
     });
   }, [
     dry,
@@ -59,64 +57,24 @@ export default function App() {
     retuneSpeed,
     rootPc,
     scaleName,
+    autoHarmony,
+    voicing,
   ]);
 
-  const syncHeld = () => {
-    engineRef.current?.setHeldMidi(heldLocal.current);
+  const applyCreeksPreset = () => {
+    // 715 spirit: hard a cappella Autotune. Harmonies stay ghosted under the lead —
+    // you shouldn't hear “keyboard chords,” just tuned vocal layers.
+    setRootPc(1);
+    setScaleName("Major");
+    setDry(0.32);
+    setTuned(0.9);
+    setTonicAmount(0.45);
+    setHarmony(0.22);
+    setRetuneAmount(1);
+    setRetuneSpeed(0.48);
+    setAutoHarmony(true);
+    setVoicing("Acapella");
   };
-
-  const wireMidi = useCallback((access: MIDIAccess, id: string) => {
-    for (const input of access.inputs.values()) {
-      input.onmidimessage = null;
-    }
-    const input = [...access.inputs.values()].find((i) => i.id === id);
-    if (!input) return;
-    input.onmidimessage = (ev) => {
-      const data = ev.data;
-      if (!data || data.length < 2) return;
-      const cmd = data[0]! & 0xf0;
-      const note = data[1]!;
-      const vel = data[2] ?? 0;
-      if (cmd === 0x90 && vel > 0) {
-        heldLocal.current.add(note);
-        engineRef.current?.noteOn(note);
-      } else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) {
-        heldLocal.current.delete(note);
-        engineRef.current?.noteOff(note);
-      }
-      syncHeld();
-    };
-  }, []);
-
-  const connectMidi = async () => {
-    if (!navigator.requestMIDIAccess) {
-      setMidiMsg(
-        "This browser has no Web MIDI — use the on-screen keyboard (or Chrome on Mac/Android).",
-      );
-      return;
-    }
-    try {
-      const access = await navigator.requestMIDIAccess({ sysex: false });
-      midiAccessRef.current = access;
-      const inputs = [...access.inputs.values()];
-      setMidiPorts(inputs.map((i) => ({ id: i.id, name: i.name || i.id })));
-      const pick = inputs[0];
-      setMidiId(pick?.id || "");
-      wireMidi(access, pick?.id || "");
-      setMidiMsg(
-        inputs.length
-          ? `MIDI ready — ${inputs.length} input(s). Hold chords while you sing.`
-          : "No MIDI inputs. Plug a keyboard or use on-screen keys.",
-      );
-    } catch (err) {
-      setMidiMsg(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  useEffect(() => {
-    if (!midiAccessRef.current || !midiId) return;
-    wireMidi(midiAccessRef.current, midiId);
-  }, [midiId, wireMidi]);
 
   const start = async () => {
     setBusy(true);
@@ -134,11 +92,6 @@ export default function App() {
     await engineRef.current?.stop();
     setBusy(false);
   };
-
-  const keys = useMemo(
-    () => Array.from({ length: KEYBOARD_COUNT }, (_, i) => KEYBOARD_START + i),
-    [],
-  );
 
   const running = status?.running ?? false;
   const latencyOk =
@@ -162,9 +115,9 @@ export default function App() {
             CREEKS
           </h1>
           <p className="mt-2 max-w-xl text-sm text-[var(--muted)] sm:text-base">
-            Pitch + MIDI harmony + dry blend for stage — inspired by the{" "}
-            <em>715 – CRΣΣKS</em> path (Auto-Tune character + played harmonies),
-            not a robot vocoder.
+            Sing into the mic — hard a cappella Autotune with quiet ghosted
+            doubles in key. No keyboard. Inspired by <em>715 – CRΣΣKS</em>: it
+            should sound like one tuned voice, not chords being played.
           </p>
         </header>
 
@@ -176,6 +129,13 @@ export default function App() {
             onClick={() => (running ? void stop() : void start())}
           >
             {running ? "Stop mic" : "Enable mic & start"}
+          </button>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={applyCreeksPreset}
+          >
+            715 CRΣΣKS preset
           </button>
           <span
             className={cn(
@@ -212,7 +172,7 @@ export default function App() {
               onChange={setTonicAmount}
             />
             <Meter
-              label="MIDI harmonies"
+              label="Auto-harmonies"
               value={harmony}
               onChange={setHarmony}
             />
@@ -232,7 +192,7 @@ export default function App() {
 
           <div className="space-y-3">
             <h2 className="font-display text-2xl text-[var(--ink)]">
-              Key / scale
+              Key / auto-harmony
             </h2>
             <label className="block font-mono text-xs uppercase tracking-wider text-[var(--muted)]">
               Root
@@ -264,6 +224,32 @@ export default function App() {
                 ))}
               </select>
             </label>
+            <label className="block font-mono text-xs uppercase tracking-wider text-[var(--muted)]">
+              Harmony stack
+              <select
+                className="mt-1 w-full rounded-md border border-[var(--ink)]/20 bg-[var(--paper)] px-3 py-2 font-mono text-sm text-[var(--ink)]"
+                value={voicing}
+                onChange={(e) =>
+                  setVoicing(e.target.value as HarmonyVoicing)
+                }
+                disabled={!autoHarmony}
+              >
+                {Object.keys(HARMONY_VOICINGS).map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-3 font-mono text-xs uppercase tracking-wider text-[var(--muted)]">
+              <input
+                type="checkbox"
+                className="size-4 accent-[var(--signal)]"
+                checked={autoHarmony}
+                onChange={(e) => setAutoHarmony(e.target.checked)}
+              />
+              Auto-harmony (follows your sung note)
+            </label>
 
             <div className="rounded-md border border-[var(--ink)]/15 bg-[var(--paper)]/70 p-4 font-mono text-sm text-[var(--ink)]">
               <div>
@@ -283,7 +269,7 @@ export default function App() {
                   : "—"}
               </div>
               <div>
-                Held:{" "}
+                Auto stack →{" "}
                 {status?.heldMidi?.length
                   ? status.heldMidi.map(midiToName).join(" ")
                   : "—"}
@@ -297,109 +283,34 @@ export default function App() {
           </div>
         </section>
 
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display text-2xl text-[var(--ink)]">
-              Harmony keyboard
-            </h2>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => void connectMidi()}
-              >
-                Connect MIDI
-              </button>
-              <select
-                className="rounded-md border border-[var(--ink)]/20 bg-[var(--paper)] px-3 py-2 font-mono text-xs"
-                value={midiId}
-                onChange={(e) => setMidiId(e.target.value)}
-                disabled={!midiPorts.length}
-              >
-                {!midiPorts.length && <option value="">No ports</option>}
-                {midiPorts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <p className="font-mono text-xs text-[var(--muted)]">{midiMsg}</p>
-          <div className="flex flex-wrap gap-1">
-            {keys.map((midi) => {
-              const pc = midi % 12;
-              const black = [1, 3, 6, 8, 10].includes(pc);
-              const on = status?.heldMidi.includes(midi);
-              return (
-                <button
-                  key={midi}
-                  type="button"
-                  className={cn(
-                    "h-16 min-w-[2.1rem] flex-1 rounded-md border font-mono text-[10px] transition sm:min-w-[2.4rem]",
-                    black
-                      ? "border-[var(--ink)]/40 bg-[var(--ink)]/90 text-[var(--paper)]"
-                      : "border-[var(--ink)]/20 bg-[var(--paper)] text-[var(--ink)]",
-                    on && "ring-2 ring-[var(--signal)]",
-                  )}
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    (e.target as HTMLElement).setPointerCapture(e.pointerId);
-                    heldLocal.current.add(midi);
-                    engineRef.current?.noteOn(midi);
-                    syncHeld();
-                  }}
-                  onPointerUp={(e) => {
-                    heldLocal.current.delete(midi);
-                    engineRef.current?.noteOff(midi);
-                    syncHeld();
-                    try {
-                      (e.target as HTMLElement).releasePointerCapture(
-                        e.pointerId,
-                      );
-                    } catch {
-                      /* ignore */
-                    }
-                  }}
-                  onPointerCancel={() => {
-                    heldLocal.current.delete(midi);
-                    engineRef.current?.noteOff(midi);
-                    syncHeld();
-                  }}
-                >
-                  {midiToName(midi)}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
         <section className="border-t border-[var(--ink)]/10 pt-6 text-sm leading-relaxed text-[var(--muted)]">
-          <h2 className="font-display text-xl text-[var(--ink)]">Stage notes</h2>
+          <h2 className="font-display text-xl text-[var(--ink)]">How to use</h2>
           <ol className="mt-2 list-decimal space-y-1 pl-5">
             <li>
-              Best on <strong>Chrome/Edge</strong> — MacBook Pro M1 and OnePlus 9
-              work well. iPhone / iPad Safari: mic works; Web MIDI usually does
-              not — use the on-screen keys (or a laptop for MIDI).
+              Hit <strong>715 CRΣΣKS preset</strong> (or set key/scale for your
+              own song), then <strong>Enable mic &amp; start</strong>.
             </li>
             <li>
-              Use <strong>wired headphones</strong> or IEMs while monitoring to
-              avoid feedback; send CREEKS stereo/mono out to FOH.
+              Sing — Tuned + Tonic do the hard Autotune character; Auto-harmonies
+              stay low and tight so it still reads as a cappella, not a keyboard
+              pad.
             </li>
             <li>
-              Hold a chord on the keyboard while you sing — harmonies track your
-              pitch onto those MIDI notes. Dry keeps your natural air; Tuned is
-              the soft Autotune; Tonic is the hard Messina-style snap.
+              Use <strong>wired headphones</strong> to avoid feedback. Best in
+              Chrome/Edge.
             </li>
             <li>
-              Target &lt;45&nbsp;ms estimated round-trip. Close tabs, prefer USB
-              audio interfaces over Bluetooth.
+              On the record, Vernon’s MIDI into the Eventide is buried under the
+              vocal — you hear Autotune air, not chords. Keep{" "}
+              <strong>Auto-harmonies</strong> low for that feel; raise Choir /
+              Sparse only if you want more stack.
             </li>
           </ol>
           <p className="mt-3 text-xs">
-            Pitch shift: SoundTouchJS (MPL-2.0). Detection: pitchy / McLeod.
-            Architecture mirrors the public Messina description (soft tune +
-            tonic + MIDI harmonies + dry blend) — not Antares/Eventide.
+            Pitch shift: SoundTouchJS (MPL-2.0). Detection: pitchy / McLeod. For
+            DAW Autotune/harmony plugins (AU/VST), see SnapTune, Flayr Tune,
+            OpenVoxTuner, or ReMastered — separate from this browser stack and
+            from KEYCHAIN.
           </p>
         </section>
       </div>

@@ -62,3 +62,30 @@ export function snapToScale(
 export function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
+
+/** Relative semitone stacks, snapped to the active scale (auto-harmony, no MIDI). */
+export const HARMONY_VOICINGS: Record<string, number[]> = {
+  /**
+   * A cappella Autotune character (715 spirit): tight doubles near the sung note,
+   * not wide keyboard chords. Octave ghost + close 3rd/5th, kept quiet in the mix.
+   */
+  Acapella: [-12, -3, 3, 5],
+  /** Slightly wider choir stack if you want more presence. */
+  Choir: [-5, -3, 3, 7],
+  /** Sparse: octave + fifth only. */
+  Sparse: [-12, -7, 7, 12],
+};
+
+export type HarmonyVoicing = keyof typeof HARMONY_VOICINGS;
+
+/** Build absolute MIDI targets from a sung (corrected) pitch + voicing offsets. */
+export function autoHarmonyNotes(
+  correctedMidi: number,
+  rootPc: number,
+  scaleIntervals: number[],
+  voicing: number[],
+): number[] {
+  return voicing.map((offset) =>
+    snapToScale(correctedMidi + offset, rootPc, scaleIntervals),
+  );
+}
