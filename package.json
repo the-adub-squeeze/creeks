@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Open Messina-style pitch + MIDI harmony vocal stack for stage",
+  "description": "Open Messina-style a cappella Autotune and auto-harmony vocal stack for stage",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
